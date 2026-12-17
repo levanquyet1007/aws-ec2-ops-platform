@@ -1,0 +1,6 @@
+﻿# Không bao giờ commit thông tin đăng nhập hay khóa
+*.csv
+*.pem
+.aws/
+*.tfstate*
+.vault_pass*
