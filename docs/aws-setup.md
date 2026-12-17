@@ -300,5 +300,65 @@ aws ec2 describe-images --owners 309956199498 --filters "Name=name,Values=RHEL-9
 - [ ] Budget `monthly-15usd` + Cost Anomaly email
 - [ ] `aws sts get-caller-identity` ra `assumed-role/AccountFullAccessRole`
 - [ ] Repo `aws-ec2-ops-platform` + `.gitignore` + commit/push tài liệu này
-- [ ] Trả lời 5 câu hỏi tự kiểm tra
+- [x] Trả lời 5 câu hỏi tự kiểm tra
 - [ ] CloudShell: chờ phản hồi support
+
+---
+
+## 10. Câu hỏi tự kiểm tra Buổi 1 – Đáp án
+
+### Câu 1. Vì sao không chạy workload (EC2, VPC…) ở tài khoản Management?
+
+- **SCP không áp dụng lên tài khoản Management.** Mọi hàng rào (giới hạn region, chặn dịch vụ) đặt ở Root đều không có tác dụng ở đây → tạo nhầm tài nguyên ở region nào cũng được, không ai chặn.
+- **Bán kính ảnh hưởng (blast radius) lớn nhất.** Management có quyền quản lý cả tổ chức: tạo/xóa account, sửa SCP/RCP, xem billing. Một credential của workload (ví dụ role trên EC2) bị lộ ở đây có thể dẫn tới mất quyền kiểm soát toàn bộ tổ chức.
+- **Tách biệt chi phí và quyền.** Workload ở member account → dễ theo dõi chi phí, dễ xóa sạch cả account khi xong lab mà không ảnh hưởng phần quản trị.
+- Best practice AWS: Management chỉ dùng cho Organizations, billing, policy; mọi workload ở member account.
+
+### Câu 2. SCP khác IAM policy như thế nào?
+
+| | IAM policy | SCP |
+|---|---|---|
+| Gắn vào đâu | User, group, role (identity) hoặc tài nguyên | Root, OU, account trong Organizations |
+| Có **cấp quyền** không | **Có** – `Allow` trong IAM policy là thứ cho phép hành động | **Không** – chỉ đặt **giới hạn tối đa** (guardrail) |
+| Áp dụng cho | Principal được gắn policy | Mọi principal trong account, **kể cả root** của member account (trừ Management account) |
+| Ai quản lý | Admin của từng account | Tài khoản Management / delegated admin |
+
+- Một hành động chỉ được thực hiện khi **IAM policy Allow** và **SCP cũng cho phép** (không bị Deny, nằm trong phạm vi Allow của SCP).
+- Ví dụ: role `AccountFullAccessRole` có `AdministratorAccess`, nhưng SCP Deny ngoài 4 region → tạo EC2 ở Tokyo vẫn `AccessDenied`.
+- Ví von: SCP là **trần nhà**, IAM policy là **cái thang** – thang cao mấy cũng không vượt qua trần.
+
+### Câu 3. Vì sao dùng `aws login` thay vì tạo access key?
+
+- **Access key là credential dài hạn**: tồn tại vĩnh viễn đến khi bị xóa. Nếu lỡ commit lên GitHub (repo public), bot quét được trong vài phút và dùng ngay → đào coin, hóa đơn hàng nghìn USD.
+- **`aws login` cấp credential tạm thời** qua role `AccountFullAccessRole`: tự hết hạn (làm mới tối đa 12 giờ), lỡ lộ thì thiệt hại bị giới hạn theo thời gian.
+- **Không phải rotate (xoay vòng) key**, không phải lưu secret trong `~/.aws/credentials`.
+- **Không cần tạo IAM user** → ít danh tính hơn để quản lý và bảo vệ.
+- Ngoài thực tế cũng theo nguyên tắc này: người dùng đăng nhập qua SSO/IAM Identity Center; CI/CD dùng **OIDC** (Project 2: GitHub Actions OIDC) thay vì lưu access key trong secret.
+
+### Câu 4. Trong SCP giới hạn region, vì sao phải giữ `us-east-1`, `unspecified` và dùng `NotAction`?
+
+- **`NotAction`** liệt kê các dịch vụ **toàn cầu** (IAM, Organizations, STS, CloudFront, Route 53, Billing, Support…) để **miễn trừ** khỏi lệnh Deny. Các dịch vụ này không thuộc region cụ thể; nếu Deny cả chúng thì không tạo được role, không xem được billing → khóa chính mình.
+  - Đọc policy: "Deny **mọi hành động trừ các dịch vụ toàn cầu** nếu region không nằm trong danh sách".
+- **`us-east-1`**: nhiều dịch vụ toàn cầu thực chất có endpoint đặt ở N. Virginia (IAM, Billing, Organizations, ACM cho CloudFront…). Gỡ `us-east-1` dễ làm hỏng các chức năng này dù project không chạy EC2 ở đó.
+- **`unspecified`**: một số request không mang thông tin region (`aws:RequestedRegion` rỗng). Không cho qua thì các API đó bị Deny oan.
+- Kết quả: chỉ khóa **tài nguyên theo region** (EC2, VPC, RDS…) vào 4 region cho phép, còn dịch vụ quản trị toàn cầu vẫn hoạt động.
+
+### Câu 5. SCP và "Visible Regions" của Console khác nhau thế nào?
+
+| | SCP | Visible Regions |
+|---|---|---|
+| Bản chất | **Chính sách bảo mật** của tổ chức | **Tùy chọn hiển thị** của giao diện Console |
+| Tác dụng | Chặn **API thật** – áp dụng cho Console, CLI, SDK, Terraform | Chỉ ẩn/hiện region trong **menu Console** |
+| Ai thiết lập | Tài khoản Management | Từng người dùng, cho trải nghiệm của mình |
+| Bỏ qua được không | Không – mọi request đều bị kiểm tra | Có – CLI/Terraform không quan tâm tới thiết lập này |
+
+- Trường hợp Buổi 1: sửa SCP xong (được phép gọi API ở Singapore) nhưng Console vẫn ẩn Singapore vì Visible Regions chưa bật → phải sửa **cả hai**.
+- Ngược lại: region **hiện** trong menu chưa chắc **dùng được** – SCP vẫn có thể Deny.
+- Bài học: Visible Regions là **tiện ích**, không phải **bảo mật**. Muốn chặn thật phải dùng SCP.
+
+### Câu hỏi thêm. SCP khác RCP như thế nào? (từ lỗi Red Hat)
+
+- **SCP** giới hạn những gì **principal trong tổ chức** được làm ("người nhà được làm gì").
+- **RCP** giới hạn ai được truy cập **tài nguyên của tổ chức**, kể cả **principal bên ngoài** ("người ngoài được chạm vào đồ nhà mình tới đâu").
+- SCP không thể chặn Red Hat (Red Hat không thuộc tổ chức), nhưng RCP thì chặn được – đó là lý do `sts:AssumeRole` của Red Hat bị Deny.
+- Cả hai đều chỉ giới hạn, không cấp quyền; cách sửa đúng là thêm **ngoại lệ hẹp nhất** (`aws:PrincipalAccount` của Red Hat), không gỡ cả policy.
